@@ -5,8 +5,76 @@ import { resolveViewType } from '../models/viewTypes';
 /** Order the view options are written in */
 const VIEW_OPTION_ORDER: (keyof ViewBlockOptions)[] = ['captions', 'frame', 'rowHeight', 'columnWidth', 'height', 'pattern', 'fit', 'gap', 'pagination', 'itemsPerPage', 'paginationPosition'];
 
+/** Plain words YAML would read as something other than text */
+const NON_STRING_WORDS = /^(true|false|yes|no|on|off|y|n|null|~)$/i;
+const NUMBER_LIKE = /^[-+]?(\d[\d_]*(\.\d*)?|\.\d+)([eE][-+]?\d+)?$|^0x[0-9a-f]+$|^0o[0-7]+$|^[-+]?\.(inf|nan)$/i;
+
+/**
+ * A string as a YAML value: as it is when YAML reads it back unchanged, in double quotes otherwise
+ * (a filename filter like `*.jpg` would be read as an alias, and `Trips: 2024` as a mapping).
+ */
+export function yamlString(value: string): string {
+    const needsQuotes = value === ''
+        || value !== value.trim()
+        || /^[-?:,[\]{}#&*!|>'"%@`]/.test(value)
+        || /: |:$| #|[\n\r\t]/.test(value)
+        || NON_STRING_WORDS.test(value)
+        || NUMBER_LIKE.test(value);
+    // JSON strings are valid YAML double-quoted strings
+    return needsQuotes ? JSON.stringify(value) : value;
+}
+
+/** A date filter as written in the block. YAML parsers that read dates as Date objects get the day back. */
+function dateString(value: unknown): string {
+    return value instanceof Date ? value.toISOString().slice(0, 10) : yamlString(String(value));
+}
+
+/** Collects the lines of one indented mapping, and writes its key only when it has any */
+class Section {
+    readonly lines: string[] = [];
+    constructor(private readonly indent: string) {}
+
+    value(key: string, value: string | number | boolean | undefined): void {
+        if (value === undefined) return;
+        this.lines.push(`${this.indent}${key}: ${typeof value === 'string' ? yamlString(value) : value}`);
+    }
+
+    date(key: string, value: unknown): void {
+        if (value === undefined || value === null || value === '') return;
+        this.lines.push(`${this.indent}${key}: ${dateString(value)}`);
+    }
+
+    list(key: string, values: unknown[] | undefined): void {
+        if (!values || values.length === 0) return;
+        this.lines.push(`${this.indent}${key}:`);
+        for (const item of values) this.lines.push(`${this.indent}  - ${yamlString(String(item))}`);
+    }
+
+    sort(sort: { by?: string; order?: string } | undefined): void {
+        if (!sort || (!sort.by && !sort.order)) return;
+        this.lines.push(`${this.indent}sort:`);
+        if (sort.by) this.lines.push(`${this.indent}  by: ${yamlString(sort.by)}`);
+        if (sort.order) this.lines.push(`${this.indent}  order: ${yamlString(sort.order)}`);
+    }
+
+    nested(key: string, child: Section): void {
+        if (child.lines.length === 0) return;
+        this.lines.push(`${this.indent}${key}:`, ...child.lines);
+    }
+}
+
 export class GalleryYamlGenerator {
+    /** A whole gallery code block, with a blank line before it, ready to insert into a note */
     static generateYaml(
+        sources: Partial<ISourceConfig>[],
+        viewType: string,
+        viewOptions: ViewBlockOptions = {}
+    ): string {
+        return '\n```obs-gallery\n' + this.generateBody(sources, viewType, viewOptions) + '```\n';
+    }
+
+    /** The lines inside a gallery code block, each ending in a newline */
+    static generateBody(
         sources: Partial<ISourceConfig>[],
         viewType: string,
         viewOptions: ViewBlockOptions = {}
@@ -15,224 +83,122 @@ export class GalleryYamlGenerator {
             throw new Error('At least one source is required.');
         }
 
-        let yaml = '\n```obs-gallery\n';
-        yaml += 'sources:\n';
-
+        const lines: string[] = ['sources:'];
         for (const source of sources) {
             if (!source.type) continue;
-
-            yaml += `  - type: ${source.type}\n`;
-
-            switch (source.type) {
-                case 'local':
-                    if (!source.path) throw new Error('Local source requires a path.');
-                    yaml += `    path: ${source.path}\n`;
-                    if (source.recursive !== undefined) {
-                        yaml += `    recursive: ${source.recursive}\n`;
-                    }
-                    if (source.filenameFilter) {
-                        yaml += `    filenameFilter: ${source.filenameFilter}\n`;
-                    }
-                    if (source.filters && (source.filters.modifiedAfter || source.filters.modifiedBefore || source.filters.maxSizeKb !== undefined || source.filters.minSizeKb !== undefined)) {
-                        yaml += `    filters:\n`;
-                        if (source.filters.modifiedAfter) {
-                            yaml += `      modifiedAfter: ${source.filters.modifiedAfter}\n`;
-                        }
-                        if (source.filters.modifiedBefore) {
-                            yaml += `      modifiedBefore: ${source.filters.modifiedBefore}\n`;
-                        }
-                        if (source.filters.maxSizeKb !== undefined) {
-                            yaml += `      maxSizeKb: ${source.filters.maxSizeKb}\n`;
-                        }
-                        if (source.filters.minSizeKb !== undefined) {
-                            yaml += `      minSizeKb: ${source.filters.minSizeKb}\n`;
-                        }
-                    }
-                    if (source.limit) {
-                        yaml += `    limit: ${source.limit}\n`;
-                    }
-                    if (source.sort) {
-                        yaml += `    sort:\n`;
-                        yaml += `      by: ${source.sort.by}\n`;
-                        yaml += `      order: ${source.sort.order}\n`;
-                    }
-                    break;
-                case 'external': {
-                    const validUrls = source.urls ? source.urls.filter(u => typeof u === 'string' ? u.trim() : (u && typeof u.url === 'string' && u.url.trim())) : [];
-                    if (!source.urls || source.urls.length === 0 || validUrls.length === 0) {
-                        throw new Error('External source requires at least one URL.');
-                    }
-                    yaml += `    urls:\n`;
-                    for (const item of source.urls) {
-                        if (typeof item === 'string') {
-                            if (item.trim()) {
-                                yaml += `      - ${item.trim()}\n`;
-                            }
-                        } else if (typeof item === 'object' && item !== null && item.url && item.url.trim()) {
-                            yaml += `      - url: ${item.url.trim()}\n`;
-                            if (item.caption && item.caption.trim()) {
-                                yaml += `        caption: "${item.caption.trim().replace(/"/g, '\\"')}"\n`;
-                            }
-                        }
-                    }
-                    break;
-                }
-                case 'immich-share':
-                    if (!source.url) throw new Error('Immich share source requires a URL.');
-                    yaml += `    url: ${source.url.trim()}\n`;
-                    if (source.password && source.password.trim()) {
-                        yaml += `    password: ${source.password.trim()}\n`;
-                    }
-                    break;
-                case 'immich':
-                    if (!source.connection) throw new Error('Immich authenticated source requires a connection.');
-                    yaml += `    connection: ${source.connection}\n`;
-
-                    if (source.filters) {
-                        yaml += `    filters:\n`;
-                        if (source.filters.isFavorite) {
-                            yaml += `      isFavorite: true\n`;
-                        }
-                        if (source.filters.albumIds && source.filters.albumIds.length > 0) {
-                            yaml += `      albumIds:\n`;
-                            for (const id of source.filters.albumIds) {
-                                yaml += `        - ${id}\n`;
-                            }
-                        }
-                        if (source.filters.createdAfter) {
-                            yaml += `      createdAfter: ${source.filters.createdAfter}\n`;
-                        }
-                        if (source.filters.createdBefore) {
-                            yaml += `      createdBefore: ${source.filters.createdBefore}\n`;
-                        }
-                        if (source.filters.takenAfter) {
-                            yaml += `      takenAfter: ${source.filters.takenAfter}\n`;
-                        }
-                        if (source.filters.takenBefore) {
-                            yaml += `      takenBefore: ${source.filters.takenBefore}\n`;
-                        }
-                        if (source.filters.assetType) {
-                            yaml += `      assetType: ${source.filters.assetType}\n`;
-                        }
-                        if (source.filters.tagIds && source.filters.tagIds.length > 0) {
-                            yaml += `      tagIds:\n`;
-                            for (const id of source.filters.tagIds) {
-                                yaml += `        - ${id}\n`;
-                            }
-                        }
-                        if (source.filters.tags && source.filters.tags.length > 0) {
-                            yaml += `      tags:\n`;
-                            for (const tag of source.filters.tags) {
-                                yaml += `        - ${tag}\n`;
-                            }
-                        }
-                        if (source.filters.personIds && source.filters.personIds.length > 0) {
-                            yaml += `      personIds:\n`;
-                            for (const id of source.filters.personIds) {
-                                yaml += `        - ${id}\n`;
-                            }
-                        }
-                        if (source.filters.people && source.filters.people.length > 0) {
-                            yaml += `      people:\n`;
-                            for (const person of source.filters.people) {
-                                yaml += `        - ${person}\n`;
-                            }
-                        }
-                    }
-                    if (source.limit) {
-                        yaml += `    limit: ${source.limit}\n`;
-                    }
-                    if (source.sort) {
-                        yaml += `    sort:\n`;
-                        yaml += `      by: ${source.sort.by}\n`;
-                        yaml += `      order: ${source.sort.order}\n`;
-                    }
-                    break;
-                case 'nextcloud':
-                    if (!source.connection) throw new Error('Nextcloud source requires a connection.');
-                    yaml += `    connection: ${source.connection}\n`;
-                    if (source.path) {
-                        yaml += `    path: ${source.path}\n`;
-                    }
-                    if (source.recursive !== undefined) {
-                        yaml += `    recursive: ${source.recursive}\n`;
-                    }
-                    if (source.filenameFilter) {
-                        yaml += `    filenameFilter: ${source.filenameFilter}\n`;
-                    }
-                    if (source.filters && (source.filters.modifiedAfter || source.filters.modifiedBefore || source.filters.maxSizeKb !== undefined || source.filters.minSizeKb !== undefined || (source.filters.mimeTypes && source.filters.mimeTypes.length > 0))) {
-                        yaml += `    filters:\n`;
-                        if (source.filters.modifiedAfter) {
-                            yaml += `      modifiedAfter: ${source.filters.modifiedAfter}\n`;
-                        }
-                        if (source.filters.modifiedBefore) {
-                            yaml += `      modifiedBefore: ${source.filters.modifiedBefore}\n`;
-                        }
-                        if (source.filters.maxSizeKb !== undefined) {
-                            yaml += `      maxSizeKb: ${source.filters.maxSizeKb}\n`;
-                        }
-                        if (source.filters.minSizeKb !== undefined) {
-                            yaml += `      minSizeKb: ${source.filters.minSizeKb}\n`;
-                        }
-                        if (source.filters.mimeTypes && source.filters.mimeTypes.length > 0) {
-                            yaml += `      mimeTypes:\n`;
-                            for (const mime of source.filters.mimeTypes) {
-                                yaml += `        - ${mime}\n`;
-                            }
-                        }
-                    }
-                    if (source.limit) {
-                        yaml += `    limit: ${source.limit}\n`;
-                    }
-                    if (source.sort) {
-                        yaml += `    sort:\n`;
-                        yaml += `      by: ${source.sort.by}\n`;
-                        yaml += `      order: ${source.sort.order}\n`;
-                    }
-                    break;
-                case 'nextcloud-share':
-                    if (!source.url) throw new Error('Nextcloud share source requires a URL.');
-                    yaml += `    url: ${source.url.trim()}\n`;
-                    if (source.password && source.password.trim()) {
-                        yaml += `    password: ${source.password.trim()}\n`;
-                    }
-                    if (source.filenameFilter) {
-                        yaml += `    filenameFilter: ${source.filenameFilter}\n`;
-                    }
-                    if (source.filters && source.filters.mimeTypes && source.filters.mimeTypes.length > 0) {
-                        yaml += `    filters:\n`;
-                        yaml += `      mimeTypes:\n`;
-                        for (const mime of source.filters.mimeTypes) {
-                            yaml += `        - ${mime}\n`;
-                        }
-                    }
-                    if (source.limit) {
-                        yaml += `    limit: ${source.limit}\n`;
-                    }
-                    if (source.sort) {
-                        yaml += `    sort:\n`;
-                        yaml += `      by: ${source.sort.by}\n`;
-                        yaml += `      order: ${source.sort.order}\n`;
-                    }
-                    break;
-            }
+            lines.push(`  - type: ${source.type}`);
+            lines.push(...this.sourceLines(source));
         }
 
-        yaml += `view:\n`;
-        yaml += `  type: ${viewType}\n`;
+        lines.push('view:', `  type: ${viewType}`);
         // Only options the view uses; others would be ignored with a warning under the gallery
         const type = resolveViewType(viewType);
         for (const key of VIEW_OPTION_ORDER) {
             const value = viewOptions[key];
             if (value === undefined || !VIEW_OPTIONS[key].views.includes(type)) continue;
-            // Pagination is off unless turned on, and itemsPerPage only matters with it on
-            if (key === 'pagination' && !value) continue;
+            // itemsPerPage and paginationPosition only matter with pagination on. `pagination: false`
+            // is kept, since it turns pagination off when the plugin setting turns it on.
             if ((key === 'itemsPerPage' || key === 'paginationPosition') && !viewOptions.pagination) continue;
             // A pattern is text; quoting keeps its `/` and spaces as written (JSON strings are valid YAML)
-            yaml += `  ${key}: ${key === 'pattern' ? JSON.stringify(value) : value}\n`;
+            lines.push(`  ${key}: ${key === 'pattern' ? JSON.stringify(value) : value}`);
         }
-        yaml += '```\n';
 
-        return yaml;
+        return lines.map(line => line + '\n').join('');
+    }
+
+    /** The lines of one source after its `type:` line */
+    private static sourceLines(source: Partial<ISourceConfig>): string[] {
+        const out = new Section('    ');
+        const filters = new Section('      ');
+
+        switch (source.type) {
+            case 'local':
+                if (!source.path) throw new Error('Local source requires a path.');
+                out.value('path', source.path);
+                out.value('recursive', source.recursive);
+                out.value('filenameFilter', source.filenameFilter || undefined);
+                filters.date('modifiedAfter', source.filters?.modifiedAfter);
+                filters.date('modifiedBefore', source.filters?.modifiedBefore);
+                filters.value('maxSizeKb', source.filters?.maxSizeKb);
+                filters.value('minSizeKb', source.filters?.minSizeKb);
+                out.nested('filters', filters);
+                out.value('limit', source.limit || undefined);
+                out.sort(source.sort);
+                break;
+            case 'external': {
+                const urls = (source.urls ?? []).filter(item =>
+                    typeof item === 'string' ? item.trim() : item && typeof item.url === 'string' && item.url.trim());
+                if (urls.length === 0) {
+                    throw new Error('External source requires at least one URL.');
+                }
+                out.lines.push('    urls:');
+                for (const item of urls) {
+                    if (typeof item === 'string') {
+                        out.lines.push(`      - ${yamlString(item.trim())}`);
+                        continue;
+                    }
+                    out.lines.push(`      - url: ${yamlString(item.url.trim())}`);
+                    if (item.caption && item.caption.trim()) {
+                        out.lines.push(`        caption: ${JSON.stringify(item.caption.trim())}`);
+                    }
+                    if (item.video !== undefined) {
+                        out.lines.push(`        video: ${item.video}`);
+                    }
+                }
+                break;
+            }
+            case 'immich-share':
+                if (!source.url) throw new Error('Immich share source requires a URL.');
+                out.value('url', source.url.trim());
+                out.value('password', source.password?.trim() || undefined);
+                break;
+            case 'immich':
+                if (!source.connection) throw new Error('Immich authenticated source requires a connection.');
+                out.value('connection', source.connection);
+                if (source.filters?.isFavorite !== undefined) filters.value('isFavorite', source.filters.isFavorite);
+                filters.list('albumIds', source.filters?.albumIds);
+                filters.date('createdAfter', source.filters?.createdAfter);
+                filters.date('createdBefore', source.filters?.createdBefore);
+                filters.date('takenAfter', source.filters?.takenAfter);
+                filters.date('takenBefore', source.filters?.takenBefore);
+                filters.value('assetType', source.filters?.assetType);
+                filters.list('tagIds', source.filters?.tagIds);
+                filters.list('tags', source.filters?.tags);
+                filters.list('personIds', source.filters?.personIds);
+                filters.list('people', source.filters?.people);
+                out.nested('filters', filters);
+                out.value('limit', source.limit || undefined);
+                out.sort(source.sort);
+                break;
+            case 'nextcloud':
+                if (!source.connection) throw new Error('Nextcloud source requires a connection.');
+                out.value('connection', source.connection);
+                out.value('path', source.path || undefined);
+                out.value('recursive', source.recursive);
+                out.value('filenameFilter', source.filenameFilter || undefined);
+                filters.date('modifiedAfter', source.filters?.modifiedAfter);
+                filters.date('modifiedBefore', source.filters?.modifiedBefore);
+                filters.value('maxSizeKb', source.filters?.maxSizeKb);
+                filters.value('minSizeKb', source.filters?.minSizeKb);
+                filters.list('mimeTypes', source.filters?.mimeTypes);
+                out.nested('filters', filters);
+                out.value('limit', source.limit || undefined);
+                out.sort(source.sort);
+                break;
+            case 'nextcloud-share':
+                if (!source.url) throw new Error('Nextcloud share source requires a URL.');
+                out.value('url', source.url.trim());
+                out.value('password', source.password?.trim() || undefined);
+                out.value('recursive', source.recursive);
+                out.value('filenameFilter', source.filenameFilter || undefined);
+                filters.list('mimeTypes', source.filters?.mimeTypes);
+                filters.value('minSizeKb', source.filters?.minSizeKb);
+                filters.value('maxSizeKb', source.filters?.maxSizeKb);
+                out.nested('filters', filters);
+                out.value('limit', source.limit || undefined);
+                out.sort(source.sort);
+                break;
+        }
+        return out.lines;
     }
 }

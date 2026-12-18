@@ -35,7 +35,7 @@ describe('GalleryYamlGenerator', () => {
 
         const result = GalleryYamlGenerator.generateYaml(sources, 'grid');
 
-        expect(result).toContain('filenameFilter: *.jpg');
+        expect(result).toContain('filenameFilter: "*.jpg"');
         expect(result).toContain('filters:');
         expect(result).toContain('modifiedAfter: 2025-01-01');
         expect(result).toContain('minSizeKb: 100');
@@ -258,7 +258,7 @@ describe('GalleryYamlGenerator', () => {
         expect(result).toContain('connection: my-cloud');
         expect(result).toContain('path: /Photos');
         expect(result).toContain('recursive: false');
-        expect(result).toContain('filenameFilter: *.jpg');
+        expect(result).toContain('filenameFilter: "*.jpg"');
         expect(result).toContain('limit: 10');
         expect(result).toContain('filters:');
         expect(result).toContain('maxSizeKb: 5000');
@@ -285,7 +285,7 @@ describe('GalleryYamlGenerator', () => {
         expect(result).toContain('- type: nextcloud-share');
         expect(result).toContain('url: https://cloud.example.com/s/TOKEN');
         expect(result).toContain('password: secretpassword');
-        expect(result).toContain('filenameFilter: *.png');
+        expect(result).toContain('filenameFilter: "*.png"');
     });
 
     it('should generate valid yaml for nextcloud-share source without password', () => {

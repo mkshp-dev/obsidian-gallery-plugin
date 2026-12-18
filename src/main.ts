@@ -1,6 +1,8 @@
 import { GalleryBuilderModal } from './ui/GalleryBuilderModal';
 import { Logger } from "./utils/Logger";
-import { Plugin, App, Component, MarkdownPostProcessorContext, MarkdownView, Notice, TFile, Menu, Platform } from 'obsidian';
+import { Plugin, App, Component, MarkdownPostProcessorContext, MarkdownView, Notice, TFile, Menu, Platform, setIcon } from 'obsidian';
+import { editGalleryAtCursor, editRenderedGallery, galleryBlockAtCursor } from './ui/editGallery';
+import { readGalleryBlock } from './utils/GalleryBlockReader';
 import { ContentScanner } from './services/ContentScanner';
 import { ViewFactory } from './views/ViewFactory';
 import { GalleryProcessor, RefreshSources } from './processors/GalleryProcessor';
@@ -127,6 +129,24 @@ export default class GalleryPlugin extends Plugin {
                 }
             }
         });
+
+        this.addCommand({
+            id: 'edit-gallery',
+            name: 'Edit gallery',
+            editorCheckCallback: (checking, editor) => {
+                if (!galleryBlockAtCursor(editor)) return false;
+                if (!checking) editGalleryAtCursor(this.app, this, editor);
+                return true;
+            }
+        });
+
+        this.registerEvent(this.app.workspace.on('editor-menu', (menu, editor) => {
+            if (!galleryBlockAtCursor(editor)) return;
+            menu.addItem(item => item
+                .setTitle('Edit gallery')
+                .setIcon('pencil')
+                .onClick(() => editGalleryAtCursor(this.app, this, editor)));
+        }));
 
         this.registerMarkdownCodeBlockProcessor(
             'obs-gallery',
@@ -554,6 +574,31 @@ export default class GalleryPlugin extends Plugin {
     /**
      * Process gallery using professional pipeline
      */
+    /**
+     * A pencil button over the gallery that opens it in the builder. Only for blocks the builder
+     * can read: a block with a syntax error has to be fixed in the note.
+     */
+    private addEditButton(source: string, el: HTMLElement, ctx: MarkdownPostProcessorContext): void {
+        try {
+            readGalleryBlock(source);
+        } catch {
+            return;
+        }
+        el.addClass('gallery-editable');
+        const button = el.createEl('button', {
+            cls: 'gallery-edit-button clickable-icon',
+            attr: { 'aria-label': 'Edit gallery', 'type': 'button' }
+        });
+        setIcon(button, 'pencil');
+        // In Live Preview a press inside the gallery would move the cursor into the block's source
+        button.addEventListener('mousedown', e => e.stopPropagation());
+        button.addEventListener('click', e => {
+            e.preventDefault();
+            e.stopPropagation();
+            editRenderedGallery(this.app, this, el, ctx, source);
+        });
+    }
+
     private async processGalleryProfessional(
         source: string, 
         el: HTMLElement, 
@@ -580,6 +625,7 @@ export default class GalleryPlugin extends Plugin {
             if (!result.success) {
                 console.error('Gallery processing failed:', result.errors);
             }
+            this.addEditButton(source, el, ctx);
 
         } catch (error) {
             console.error('Unexpected error in gallery processing:', error);

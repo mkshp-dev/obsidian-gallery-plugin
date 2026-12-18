@@ -2,6 +2,10 @@
 
 ## In-progress
 
+- **Edit a gallery in the builder**: A gallery that is already in a note can now be changed in the builder instead of in YAML. Hover over the gallery and click the pencil button in its corner (Live Preview and Reading view), right-click in its code block and choose **Edit gallery**, or run **Edit gallery** with the cursor in the block. The builder opens with the gallery's sources, view and view options filled in, and **Update gallery** writes the changes back into the same block. In the editor, the change can be undone. If the block has comments, unknown options or the older `path:` form, the builder warns that saving rewrites them. If the block changes while the builder is open, nothing is overwritten.
+- **Filename filters from the builder work**: The builder wrote filename filters as `filenameFilter: *.jpg`, which YAML reads as a reference to something else, so the gallery showed an error. Values like this, and folder names with `: ` or ` #` in them, are now written in quotes.
+- **The builder keeps settings it has no field for**: A `video: true` flag on an external URL, `recursive: false` on a Nextcloud share link and `pagination: false` are now written to the block. Before, they were left out. An Immich source without filters no longer gets an empty `filters:` line, and a sort with only `by:` or `order:` no longer writes `undefined` for the other.
+
 ## 2.9.1 - 2026-11-18
 
 - **Galleries in Live Preview**: A note with several galleries could show one of them as an empty line in Live Preview, while Reading view showed it. Rendering one gallery no longer removes another gallery that Obsidian has not placed on the page yet.

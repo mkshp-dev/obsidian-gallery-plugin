@@ -116,7 +116,6 @@ The builder can also change a gallery that is already in a note. Open it in any 
 
 - **Hover over the gallery** and click the pencil button in its top-right corner. This works in Live Preview and Reading view, and on phones the button is always shown.
 - **Right-click inside the gallery's code block** in Source mode and choose **Edit gallery**.
-- Put the cursor in the block and run **Gallery View: Edit gallery** from the command palette.
 
 The builder opens with the gallery's sources, view and view options filled in. Click **Update gallery** to write the changes back into the same block. In the editor, **Ctrl+Z** / **Cmd+Z** undoes it.
 

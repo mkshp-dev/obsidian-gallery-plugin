@@ -12,7 +12,7 @@ import {
 } from '../utils/GalleryBlockLocator';
 
 const BLOCK_CHANGED = 'The gallery block changed while the builder was open, so it was not updated. Open the builder again to edit it.';
-const CANT_FIND = 'Couldn\'t find this gallery\'s block in its note. Put the cursor in the block and run "Edit gallery".';
+const CANT_FIND = 'Couldn\'t find this gallery\'s block in its note. Right-click inside the block and choose "Edit gallery".';
 
 function editorLines(editor: Editor): string[] {
     return editor.getValue().split('\n');

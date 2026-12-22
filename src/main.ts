@@ -130,16 +130,6 @@ export default class GalleryPlugin extends Plugin {
             }
         });
 
-        this.addCommand({
-            id: 'edit-gallery',
-            name: 'Edit gallery',
-            editorCheckCallback: (checking, editor) => {
-                if (!galleryBlockAtCursor(editor)) return false;
-                if (!checking) editGalleryAtCursor(this.app, this, editor);
-                return true;
-            }
-        });
-
         this.registerEvent(this.app.workspace.on('editor-menu', (menu, editor) => {
             if (!galleryBlockAtCursor(editor)) return;
             menu.addItem(item => item

@@ -2880,3 +2880,53 @@ button.gallery-settings-tab-btn.is-active {
   width: var(--gallery-burn-width, 700px);
   pointer-events: none;
 }
+
+/* "Edit gallery" button: top-right of a rendered gallery, shown on hover */
+.gallery-editable {
+  position: relative;
+}
+
+.gallery-edit-button {
+  position: absolute;
+  top: var(--size-4-2);
+  right: var(--size-4-2);
+  z-index: 2;
+  padding: var(--size-2-2);
+  border-radius: var(--radius-s);
+  background: var(--background-primary);
+  box-shadow: var(--shadow-s);
+  opacity: 0;
+  transition: opacity 120ms ease-in-out;
+}
+
+/* Live Preview puts its own "Edit this block" button in the top-right corner; sit beside it */
+.markdown-source-view .gallery-edit-button {
+  right: calc(var(--size-4-2) + 36px);
+}
+
+.gallery-editable:hover > .gallery-edit-button,
+.gallery-edit-button:focus-visible {
+  opacity: 1;
+}
+
+/* Touch screens can't hover */
+@media (hover: none) {
+  .gallery-edit-button {
+    opacity: 1;
+  }
+}
+
+/* Off-screen renders for "Burn galleries" never show it */
+.gallery-burn-stage .gallery-edit-button {
+  display: none;
+}
+
+/* The builder's warning when saving an edited block rewrites more than the user changed */
+.gallery-builder-rewrite-note {
+  margin: 8px 0 0;
+  padding: 8px 12px;
+  border-radius: var(--radius-s);
+  border-left: 3px solid var(--text-warning);
+  background: var(--background-secondary);
+  font-size: 0.88rem;
+}

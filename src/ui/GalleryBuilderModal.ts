@@ -7,6 +7,17 @@ import { NotePathResolver } from '../utils/NotePathResolver';
 import { VIEW_OPTIONS, ViewBlockOptions, PaginationPosition } from '../models/viewOptions';
 import { resolveViewType } from '../models/viewTypes';
 import { MosaicBuilderModal } from './MosaicBuilderModal';
+import type { GalleryBuilderState } from '../utils/GalleryBlockReader';
+
+/** A gallery block the builder edits instead of inserting a new one */
+export interface GalleryEditTarget {
+    /** The block's sources, view and view options, read from the note */
+    state: GalleryBuilderState;
+    /** Saving rewrites more of the block than the builder shows (see ReadGalleryBlock) */
+    rewritten: boolean;
+    /** Writes the new content of the block; false when it could not, after telling the user why */
+    save: (body: string) => Promise<boolean>;
+}
 
 /** A pixel-size view option: its field label, description and the default shown as a placeholder */
 interface SizeOptionField {
@@ -23,9 +34,27 @@ const SIZE_OPTION_FIELDS: SizeOptionField[] = [
     { key: 'gap', name: 'Gap', desc: 'Space between images, in pixels (0–64).', placeholder: 'Default' }
 ];
 
+type UrlItem = string | { url: string; caption?: string; video?: boolean };
+
+/**
+ * One entry of an external source's `urls:`: the plain URL, or an object when it has a caption or
+ * a `video:` flag (an edited block keeps the flag it was written with).
+ */
+function urlItem(url: string, extra: { caption?: string; video?: boolean }): UrlItem {
+    const caption = extra.caption?.trim();
+    if (!caption && extra.video === undefined) return url;
+    return {
+        url,
+        ...(caption ? { caption } : {}),
+        ...(extra.video !== undefined ? { video: extra.video } : {})
+    };
+}
+
 export class GalleryBuilderModal extends Modal {
     private plugin: GalleryPlugin;
-    private editor: Editor;
+    /** Where a new block is inserted; null when editing a block */
+    private editor: Editor | null;
+    private target: GalleryEditTarget | null;
 
     private viewType: string = 'masonry';
     /** View options set in the builder; only those that apply to the chosen view are written */
@@ -33,10 +62,16 @@ export class GalleryBuilderModal extends Modal {
     private sources: Partial<ISourceConfig>[] = [];
     private livePreviewContainer!: HTMLElement;
 
-    constructor(app: App, plugin: GalleryPlugin, editor: Editor) {
+    constructor(app: App, plugin: GalleryPlugin, editor: Editor | null, target?: GalleryEditTarget) {
         super(app);
         this.plugin = plugin;
         this.editor = editor;
+        this.target = target ?? null;
+        if (target) {
+            this.viewType = target.state.viewType;
+            this.viewOptions = { ...target.state.viewOptions };
+            this.sources = target.state.sources;
+        }
     }
 
     onOpen() {
@@ -49,11 +84,19 @@ export class GalleryBuilderModal extends Modal {
         const header = contentEl.createDiv('gallery-builder-header');
         const titleDiv = header.createDiv('gallery-builder-header-title');
         titleDiv.createSpan({ cls: 'gallery-builder-header-icon', text: '🎨' });
-        titleDiv.createEl('h2', { text: 'Gallery view builder' });
+        titleDiv.createEl('h2', { text: this.target ? 'Edit gallery' : 'Gallery view builder' });
         header.createEl('p', {
             cls: 'gallery-builder-header-desc',
-            text: 'Configure sources and view layout to insert interactive galleries into your note.'
+            text: this.target
+                ? 'Change the sources and layout of this gallery.'
+                : 'Configure sources and view layout to insert interactive galleries into your note.'
         });
+        if (this.target?.rewritten) {
+            header.createEl('p', {
+                cls: 'gallery-builder-rewrite-note',
+                text: 'Saving rewrites this block in the builder\'s format: comments and options the builder doesn\'t show are removed. Cancel to keep the block as it is.'
+            });
+        }
 
         const body = contentEl.createDiv('gallery-builder-body');
         const mainCol = body.createDiv('gallery-builder-main-col');
@@ -148,8 +191,11 @@ export class GalleryBuilderModal extends Modal {
         const cancelBtn = footer.createEl('button', { cls: 'gallery-builder-cancel-btn', text: 'Cancel' });
         cancelBtn.addEventListener('click', () => this.close());
 
-        const insertBtn = footer.createEl('button', { cls: 'gallery-builder-insert-btn mod-cta', text: 'Insert gallery block' });
-        insertBtn.addEventListener('click', () => this.insertGallery());
+        const insertBtn = footer.createEl('button', {
+            cls: 'gallery-builder-insert-btn mod-cta',
+            text: this.target ? 'Update gallery' : 'Insert gallery block'
+        });
+        insertBtn.addEventListener('click', () => void this.insertGallery());
 
         this.refreshLivePreview();
     }
@@ -629,15 +675,7 @@ export class GalleryBuilderModal extends Modal {
                             .setValue(urlVal)
                             .onChange(value => {
                                 const currentItem = source.urls![urlIndex];
-                                const currentCaption = typeof currentItem === 'object' && currentItem !== null
-                                    ? currentItem.caption
-                                    : undefined;
-
-                                if (currentCaption && currentCaption.trim()) {
-                                    source.urls![urlIndex] = { url: value, caption: currentCaption };
-                                } else {
-                                    source.urls![urlIndex] = value;
-                                }
+                                source.urls![urlIndex] = urlItem(value, typeof currentItem === 'object' && currentItem !== null ? currentItem : {});
                                 this.refreshLivePreview();
                             })
                         )
@@ -646,14 +684,10 @@ export class GalleryBuilderModal extends Modal {
                             .setValue(captionVal)
                             .onChange(captionValue => {
                                 const currentItem = source.urls![urlIndex];
-                                const currentUrl = typeof currentItem === 'string'
-                                    ? currentItem
-                                    : (currentItem?.url || '');
-
-                                if (captionValue && captionValue.trim()) {
-                                    source.urls![urlIndex] = { url: currentUrl, caption: captionValue.trim() };
+                                if (typeof currentItem === 'string') {
+                                    source.urls![urlIndex] = urlItem(currentItem, { caption: captionValue });
                                 } else {
-                                    source.urls![urlIndex] = currentUrl;
+                                    source.urls![urlIndex] = urlItem(currentItem?.url || '', { ...currentItem, caption: captionValue });
                                 }
                                 this.refreshLivePreview();
                             })
@@ -723,6 +757,7 @@ export class GalleryBuilderModal extends Modal {
             connections.forEach(conn => {
                 connectionOptions[conn.key] = conn.key;
             });
+            this.keepUnknownConnection(source, connectionOptions);
 
             // Ensure filters object exists
             if (!source.filters) {
@@ -953,6 +988,7 @@ export class GalleryBuilderModal extends Modal {
             connections.forEach(conn => {
                 connectionOptions[conn.key] = conn.key;
             });
+            this.keepUnknownConnection(source, connectionOptions);
 
             if (!source.connection || !connectionOptions[source.connection]) {
                 source.connection = connections[0].key;
@@ -1418,13 +1454,29 @@ export class GalleryBuilderModal extends Modal {
         renderItems();
     }
 
-    private insertGallery() {
+    /**
+     * An edited block can name a connection that is no longer in the settings (renamed or removed).
+     * It stays selected, marked as missing, instead of quietly switching to the first connection.
+     */
+    private keepUnknownConnection(source: { connection?: string }, options: Record<string, string>) {
+        if (this.target && source.connection && !(source.connection in options)) {
+            options[source.connection] = `${source.connection} (not in settings)`;
+        }
+    }
+
+    private async insertGallery() {
+        let body: string;
         try {
-            const yaml = GalleryYamlGenerator.generateYaml(this.sources, this.viewType, this.viewOptions);
-            this.editor.replaceSelection(yaml);
-            this.close();
+            body = GalleryYamlGenerator.generateBody(this.sources, this.viewType, this.viewOptions);
         } catch (e) {
             new Notice(`Failed to generate gallery: ${e instanceof Error ? e.message : String(e)}`);
+            return;
         }
+        if (this.target) {
+            if (await this.target.save(body)) this.close();
+            return;
+        }
+        this.editor?.replaceSelection('\n```obs-gallery\n' + body + '```\n');
+        this.close();
     }
 }

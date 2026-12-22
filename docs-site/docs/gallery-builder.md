@@ -110,6 +110,24 @@ Once you're happy with the configuration, click **Insert gallery**. The block is
 
 ---
 
+## Editing an existing gallery
+
+The builder can also change a gallery that is already in a note. Open it in any of these ways:
+
+- **Hover over the gallery** and click the pencil button in its top-right corner. This works in Live Preview and Reading view, and on phones the button is always shown.
+- **Right-click inside the gallery's code block** in Source mode and choose **Edit gallery**.
+
+The builder opens with the gallery's sources, view and view options filled in. Click **Update gallery** to write the changes back into the same block. In the editor, **Ctrl+Z** / **Cmd+Z** undoes it.
+
+Keep in mind:
+
+- **The block is rewritten in the builder's format.** If the block has comments, options the builder doesn't show, typos, or the older `path:` form, the builder says so at the top. Saving removes those comments and unknown options, and turns `path:` into a `sources:` list. Click **Cancel** to leave the block as it is.
+- **A block with an error can't be opened.** Fix the YAML in the note first. The pencil button doesn't appear on such a gallery.
+- **If the block changes while the builder is open**, for example from sync, nothing is overwritten. Open the builder again to edit the new version.
+- **A connection missing from your settings** stays selected, marked *(not in settings)*, so the gallery keeps pointing where it did.
+
+---
+
 ## YAML Autocomplete
 
 In addition to the builder modal, Gallery View provides **IntelliSense-style completions** directly inside `obs-gallery` code blocks while you type.
